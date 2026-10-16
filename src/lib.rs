@@ -42,6 +42,12 @@ use std::{
 
 type OutputFlags = Flags;
 
+/// Probe toggle: consume the whole chain of special-table targets and its terminator.
+pub static CONSUME_TABLE_CHAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Probe toggle: refuse calling-convention bytes outside A to W at every parse site.
+pub static STRICT_CONVENTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+
 trait Writer: io::Write {
     fn last_char(&self) -> Option<char>;
     fn len_bytes(&self) -> usize;
@@ -187,6 +193,12 @@ pub enum Error {
 
     #[error("input string was likely malicious and would have triggered an out of memory panic")]
     MaliciousInput,
+
+    #[error("input left unconsumed after the symbol: {remaining} bytes")]
+    TrailingInput { remaining: usize },
+
+    #[error("calling convention byte outside the table")]
+    UnknownCallingConvention { code: char },
 }
 
 impl From<Utf8Error> for Error {

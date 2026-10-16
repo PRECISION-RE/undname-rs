@@ -272,7 +272,11 @@ impl<'alloc, 'string: 'alloc> Demangler<'alloc, 'string> {
             };
         }
 
-        let ast = self.do_parse()?.resolve(&self.cache);
+        let parsed = self.do_parse()?;
+        if !self.mangled_name.is_empty() {
+            return Err(Error::TrailingInput { remaining: self.mangled_name.len_bytes() });
+        }
+        let ast = parsed.resolve(&self.cache);
         let mut ob = BufWriter::new(mem::take(result).into_bytes());
         if let Err(err) = ast.output(&self.cache, &mut ob, self.flags) {
             safe_restore_buffer!(ob.into_bytes());
@@ -1571,7 +1575,17 @@ impl<'alloc, 'string: 'alloc> Demangler<'alloc, 'string> {
 
         let (quals, _) = self.demangle_qualifiers()?;
         let target_name = if self.mangled_name.try_consume_char('@').is_none() {
-            Some(self.demangle_fully_qualified_type_name()?)
+            let first = self.demangle_fully_qualified_type_name()?;
+            if crate::CONSUME_TABLE_CHAIN.load(std::sync::atomic::Ordering::Relaxed) {
+                while self.mangled_name.try_consume_char('@').is_none() {
+                    let before = self.mangled_name.len_bytes();
+                    let _ = self.demangle_fully_qualified_type_name()?;
+                    if self.mangled_name.len_bytes() >= before {
+                        return Err(Error::InvalidSpecialTableSymbolNode);
+                    }
+                }
+            }
+            Some(first)
         } else {
             None
         };
@@ -2035,6 +2049,10 @@ impl<'alloc, 'string: 'alloc> Demangler<'alloc, 'string> {
             'Q' => Some(CallingConv::Vectorcall),
             'S' => Some(CallingConv::Swift),
             'W' => Some(CallingConv::SwiftAsync),
+            other if crate::STRICT_CONVENTION.load(std::sync::atomic::Ordering::Relaxed)
+                && !matches!(other, 'A'..='W') => {
+                return Err(Error::UnknownCallingConvention { code: other });
+            }
             _ => None,
         };
         Ok(cc)
